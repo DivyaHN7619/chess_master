@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Interactive Chess Game</title>
+    <!-- Load Tailwind CSS and Firebase Dependencies -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Global Firebase variables
+        window.firebaseConfig = (typeof __firebase_config !== 'undefined' && __firebase_config) ? JSON.parse(__firebase_config) : {};
+        window.appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        window.initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        setLogLevel('Debug');
+
+        // Initialization function (runs on window.onload)
+        window.initFirebase = async () => {
+            if (Object.keys(window.firebaseConfig).length === 0) {
+                 console.error("Firebase config not available. Running game in offline mode.");
+                 return;
+            }
+            try {
+                const app = initializeApp(window.firebaseConfig);
+                window.db = getFirestore(app);
+                window.auth = getAuth(app);
+                
+                if (window.initialAuthToken) {
+                    await signInWithCustomToken(window.auth, window.initialAuthToken);
+                } else {
+                    await signInAnonymously(window.auth);
+                }
+                window.userId = window.auth.currentUser?.uid || crypto.randomUUID();
+                console.log("Firebase initialized and user signed in:", window.userId);
+
+                // Display the user ID for future multiplayer features
+                const userIdDisplay = document.getElementById('user-id-display');
+                if(userIdDisplay) {
+                    userIdDisplay.textContent = `User ID: ${window.userId}`;
+                }
+
+            } catch (error) {
+                console.error("Error during Firebase initialization or sign-in:", error);
+            }
+        };
+    </script>
+    <script>
+        // Tailwind Custom Configuration for a Gaming Theme
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'slate-dark': '#1f2937', 
+                        'slate-light': '#374151', 
+                        'accent-yellow': '#facc15', 
+                        'accent-indigo': '#4f46e5', 
+                        // UPDATED: Classic Black and White colors for the board
+                        'board-light': '#E0E0E0', 
+                        'board-dark': '#808080',  
+                        'check-red': '#ef4444',
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Custom styling for the pieces and board */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #111827; 
+        }
+        .container {
+            animation: fadeIn 0.5s ease-out;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(-10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        /* Responsive Chess Board */
+        #chess-board {
+            display: grid;
+            grid-template-columns: repeat(8, 1fr);
+            grid-template-rows: repeat(8, 1fr);
+            box-shadow: 0 0 20px rgba(0, 0, 0, 0.5);
+            max-width: 640px; /* Max size for desktop view */
+            width: 95vw;
+            height: 95vw;
+            max-height: 640px;
+            aspect-ratio: 1 / 1;
+            margin: 20px auto;
+            border: 8px solid #4b5563;
+        }
+
+        .square {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 5vmin; /* Fluid size for pieces */
+            cursor: pointer;
+            user-select: none;
+            transition: background-color 0.1s;
+        }
+
+        .piece {
+            line-height: 1; /* Center the unicode character */
+        }
+        /* UPDATED: Piece colors for high contrast */
+        .white-piece { color: #FFFFFF; } 
+        .black-piece { color: #000000; } 
+
+        .selected {
+            background-color: #6d28d9 !important; /* Indigo 700 */
+        }
+        .highlight {
+            background-color: rgba(79, 70, 229, 0.5) !important; /* Semi-transparent Indigo */
+        }
+        .check {
+            background-color: #ef4444 !important; /* Red for Check */
+        }
+
+        /* Button Styling */
+        .btn-primary {
+            background: linear-gradient(135deg, #6366f1, #4f46e5); 
+            transition: all 0.2s ease;
+        }
+        .btn-primary:hover {
+            background: linear-gradient(135deg, #4f46e5, #4338ca);
+            transform: translateY(-2px);
+            box-shadow: 0 10px 20px rgba(79, 70, 229, 0.4);
+        }
+    </style>
+</head>
+<body class="flex flex-col items-center justify-center min-h-screen p-4">
+
+    <!-- Game Container Card (Main Card) -->
+    <div id="main-card" class="container bg-slate-dark text-white p-8 md:p-10 rounded-2xl shadow-2xl shadow-black/50 w-full max-w-md border border-gray-700">
+        
+        <!-- START SCREEN (Initial View) -->
+        <div id="start-screen" class="text-center">
+            <h1 class="text-4xl font-extrabold text-accent-yellow mb-4 flex items-center justify-center space-x-3">
+                <span class="text-5xl">♟️</span>
+                <span>The Grandmaster Hub</span>
+            </h1>
+            <p class="text-gray-300 mb-8">Choose your path to victory on the 64 squares.</p>
+            
+            <!-- MODIFIED: This now leads to the mode selection page -->
+            <button id="startGameButton" class="btn-primary w-full py-3 px-6 rounded-xl text-lg font-bold shadow-lg">
+                START NEW GAME
+            </button>
+            
+            <!-- Chess Board Preview Container -->
+            <div id="chessboard-preview" class="chessboard-preview mx-auto mt-8 mb-4 rounded-md">
+                <!-- Squares generated by JavaScript -->
+            </div>
+            <p class="text-xs text-gray-500">A game of strategy awaits...</p>
+        </div>
+
+        <!-- MODE SELECTION (Second Page) -->
+        <div id="mode-selection" class="hidden text-center">
+            <h2 class="text-3xl font-bold text-accent-yellow mb-6">Select Game Mode</h2>
+            <div class="space-y-4">
+                <button onclick="selectMode('online')" class="btn-primary w-full py-3 px-6 rounded-xl font-bold">
+                    ⚔️ Play ONLINE (vs. Person)
+                </button>
+                <button onclick="selectMode('offline')" class="btn-primary w-full py-3 px-6 rounded-xl font-bold bg-indigo-500 hover:bg-indigo-600">
+                    💻 Play OFFLINE (vs. Computer)
+                </button>
+            </div>
+            <button onclick="showPage('start-screen')" class="mt-6 text-sm text-gray-400 hover:text-white transition">← Go Back</button>
+        </div>
+        
+        <!-- GAME READY CONFIRMATION (Hidden) -->
+        <div id="game-start" class="hidden text-center p-6 bg-slate-light rounded-xl border border-accent-indigo">
+            <h2 id="mode-title" class="text-3xl font-bold text-accent-yellow mb-3"></h2>
+            <p class="text-gray-200 mb-6">Connection established. Press Start to initialize the full board and engine.</p>
+            <button onclick="startActualGame()" class="btn-primary w-full py-3 px-6 rounded-xl text-lg font-bold">
+                START THE MATCH
+            </button>
+        </div>
+
+    </div>
+    
+    <!-- MAIN CHESS GAME CONTAINER (Initially Hidden) -->
+    <div id="chess-game" class="hidden w-full max-w-4xl flex flex-col items-center justify-center">
+        <h1 class="text-4xl font-extrabold text-accent-yellow mt-4 mb-2">The Battle Board</h1>
+        <p id="turn-display" class="text-xl font-bold text-gray-300 mb-4">White's Turn</p>
+
+        <div id="chess-board">
+            <!-- Game squares will be rendered here -->
+        </div>
+
+        <div class="mt-4 p-4 bg-slate-dark rounded-lg shadow-inner w-full max-w-md flex justify-between items-center">
+            <p class="text-sm text-gray-400" id="user-id-display">User ID: N/A</p>
+            <button onclick="restartGame()" class="py-2 px-4 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-lg transition">
+                Restart Game
+            </button>
+        </div>
+    </div>
+
+
+    <!-- Custom Message Box (Replaces alert()) -->
+    <div id="message-box" class="fixed top-0 left-0 w-full h-full bg-black/70 flex items-center justify-center hidden z-50" onclick="hideMessage()">
+        <div class="bg-white p-8 rounded-lg shadow-xl max-w-sm w-full text-center" onclick="event.stopPropagation()">
+            <h3 class="text-xl font-bold text-slate-dark mb-4">Game Message</h3>
+            <p id="message-text" class="text-gray-700 mb-6"></p>
+            <button id="message-continue-btn" onclick="hideMessage()" class="bg-accent-indigo text-white py-2 px-6 rounded-lg hover:bg-indigo-700 transition">
+                OK
+            </button>
+        </div>
+    </div>
+
+    <!-- JavaScript Logic -->
+    <script>
+        // --- GAME STATE AND INITIALIZATION ---
+        
+        // Piece Map (Color, Piece Type, Unicode Character)
+        const PIECES = {
+            'R': { name: 'Rook', color: 'black', char: '♜' },
+            'N': { name: 'Knight', color: 'black', char: '♞' },
+            'B': { name: 'Bishop', color: 'black', char: '♝' },
+            'Q': { name: 'Queen', color: 'black', char: '♛' },
+            'K': { name: 'King', color: 'black', char: '♚' },
+            'P': { name: 'Pawn', color: 'black', char: '♟' },
+            'r': { name: 'Rook', color: 'white', char: '♖' },
+            'n': { name: 'Knight', color: 'white', char: '♘' },
+            'b': { name: 'Bishop', color: 'white', char: '♗' },
+            'q': { name: 'Queen', color: 'white', char: '♕' },
+            'k': { name: 'King', color: 'white', char: '♔' },
+            'p': { name: 'Pawn', color: 'white', char: '♙' }
+        };
+
+        let board;
+        let turn = 'white';
+        let selectedSquare = null; // { row: int, col: int }
+        let isKingInCheck = false;
+
+        function initializeBoard() {
+            // Standard chess starting position (FEN-like structure)
+            board = [
+                ['R', 'N', 'B', 'Q', 'K', 'B', 'N', 'R'],
+                ['P', 'P', 'P', 'P', 'P', 'P', 'P', 'P'],
+                [null, null, null, null, null, null, null, null],
+                [null, null, null, null, null, null, null, null],
+                [null, null, null, null, null, null, null, null],
+                [null, null, null, null, null, null, null, null],
+                ['p', 'p', 'p', 'p', 'p', 'p', 'p', 'p'],
+                ['r', 'n', 'b', 'q', 'k', 'b', 'n', 'r']
+            ];
+            turn = 'white';
+            selectedSquare = null;
+            isKingInCheck = false;
+        }
+
+        function restartGame() {
+            initializeBoard();
+            renderBoard();
+            updateTurnDisplay();
+        }
+
+        // --- CORE CHESS LOGIC: CHECK DETECTION ---
+
+        /**
+         * Finds the current location of the King for the given color.
+         */
+        function findKing(boardState, color) {
+            const kingChar = color === 'white' ? 'k' : 'K';
+            for (let r = 0; r < 8; r++) {
+                for (let c = 0; c < 8; c++) {
+                    if (boardState[r][c] === kingChar) {
+                        return { row: r, col: c };
+                    }
+                }
+            }
+            return null;
+        }
+
+        /**
+         * Checks if the King of the given color is currently under attack (in check).
+         */
+        function isKingInCheckNow(boardState, kingColor) {
+            const kingPos = findKing(boardState, kingColor);
+            if (!kingPos) return false; // Should not happen in a valid game
+
+            const opponentColor = kingColor === 'white' ? 'black' : 'white';
+
+            for (let r = 0; r < 8; r++) {
+                for (let c = 0; c < 8; c++) {
+                    const pieceChar = boardState[r][c];
+                    if (pieceChar && PIECES[pieceChar].color === opponentColor) {
+                        // We check if this opponent piece at (r, c) can legally move to the King's square.
+                        if (isMoveLegal(boardState, { row: r, col: c }, kingPos, false)) { 
+                             return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
+
+        // --- GAME LOGIC (MOVEMENT) ---
+
+        /**
+         * Checks if the move is fundamentally valid for the piece type (used for both moving and attacking checks).
+         */
+        function isMoveLegal(boardState, start, end, checkFriendlyCapture = true) {
+            const pieceChar = boardState[start.row][start.col];
+            if (!pieceChar) return false;
+
+            const piece = PIECES[pieceChar];
+            const targetChar = boardState[end.row][end.col];
+            const targetPiece = targetChar ? PIECES[targetChar] : null;
+
+            // 1. Cannot capture your own piece
+            if (checkFriendlyCapture && targetPiece && targetPiece.color === piece.color) {
+                return false;
+            }
+
+            const dRow = end.row - start.row;
+            const dCol = end.col - start.col;
+            const absDRow = Math.abs(dRow);
+            const absDCol = Math.abs(dCol);
+
+            // 2. Piece-specific movement validation (Simplified)
+            switch (piece.name) {
+                case 'Pawn':
+                    // White Pawn (moves up: row decreases)
+                    if (piece.color === 'white') {
+                        // Forward 1
+                        if (dCol === 0 && dRow === -1 && !targetPiece) return true; 
+                        // Forward 2 (initial move)
+                        if (start.row === 6 && dCol === 0 && dRow === -2 && !targetPiece && !isPathBlocked(boardState, start, end)) return true;
+                        // Capture (diagonal)
+                        if (absDCol === 1 && dRow === -1 && targetPiece) return true;
+                    } 
+                    // Black Pawn (moves down: row increases)
+                    else { 
+                        // Forward 1
+                        if (dCol === 0 && dRow === 1 && !targetPiece) return true; 
+                        // Forward 2 (initial move)
+                        if (start.row === 1 && dCol === 0 && dRow === 2 && !targetPiece && !isPathBlocked(boardState, start, end)) return true;
+                        // Capture (diagonal)
+                        if (absDCol === 1 && dRow === 1 && targetPiece) return true;
+                    }
+                    return false;
+                
+                case 'Rook':
+                    if (absDRow > 0 && absDCol > 0) return false; // Must be horizontal or vertical
+                    return !isPathBlocked(boardState, start, end);
+
+                case 'Knight':
+                    return (absDRow === 2 && absDCol === 1) || (absDRow === 1 && absDCol === 2);
+
+                case 'Bishop':
+                    if (absDRow !== absDCol) return false; // Must be diagonal
+                    return !isPathBlocked(boardState, start, end);
+
+                case 'Queen':
+                    if (absDRow === 0 || absDCol === 0 || absDRow === absDCol) {
+                        return !isPathBlocked(boardState, start, end);
+                    }
+                    return false;
+
+                case 'King':
+                    // King moves one square
+                    return absDRow <= 1 && absDCol <= 1;
+
+                default:
+                    return false;
+            }
+        }
+
+        /**
+         * Checks for obstruction (for Rook, Bishop, Queen, and Pawn double move).
+         */
+        function isPathBlocked(boardState, start, end) {
+            const dRow = Math.sign(end.row - start.row);
+            const dCol = Math.sign(end.col - start.col);
+            let currentRow = start.row + dRow;
+            let currentCol = start.col + dCol;
+
+            while (currentRow !== end.row || currentCol !== end.col) {
+                if (boardState[currentRow][currentCol]) {
+                    return true; // Obstruction found
+                }
+                currentRow += dRow;
+                currentCol += dCol;
+            }
+            return false; // Path is clear
+        }
+
+        /**
+         * Attempts to make a move on a temporary board and checks if the King is safe afterwards.
+         */
+        function doesMoveLeaveKingSafe(start, end) {
+            // 1. Create a copy of the current board state
+            const tempBoard = board.map(row => [...row]);
+
+            // 2. Execute the move on the temporary board
+            const movedPiece = tempBoard[start.row][start.col];
+            tempBoard[end.row][end.col] = movedPiece;
+            tempBoard[start.row][start.col] = null;
+            
+            // 3. Check if the current player's King is in check on the temporary board
+            const kingIsSafe = !isKingInCheckNow(tempBoard, turn);
+            
+            return kingIsSafe;
+        }
+
+
+        // --- RENDERING AND UI ---
+
+        function updateTurnDisplay() {
+            isKingInCheck = isKingInCheckNow(board, turn);
+
+            let text = turn === 'white' ? "White's Turn" : "Black's Turn";
+            if (isKingInCheck) {
+                text += " - CHECK!";
+            }
+            document.getElementById('turn-display').textContent = text;
+        }
+
+        function renderBoard() {
+            const boardElement = document.getElementById('chess-board');
+            boardElement.innerHTML = '';
+            
+            const kingPos = findKing(board, turn);
+
+            for (let r = 0; r < 8; r++) {
+                for (let c = 0; c < 8; c++) {
+                    const isLight = (r + c) % 2 === 0;
+                    const squareClass = isLight ? 'bg-board-light' : 'bg-board-dark';
+                    const pieceChar = board[r][c];
+                    const piece = pieceChar ? PIECES[pieceChar] : null;
+
+                    const div = document.createElement('div');
+                    div.className = `square ${squareClass}`;
+                    div.dataset.row = r;
+                    div.dataset.col = c;
+                    div.onclick = () => handleSquareClick(r, c);
+
+                    // Add 'check' class if the king is on this square and is in check
+                    if (isKingInCheck && kingPos && kingPos.row === r && kingPos.col === c) {
+                        div.classList.add('check');
+                    }
+
+                    if (piece) {
+                        const span = document.createElement('span');
+                        span.className = `piece ${piece.color}-piece`;
+                        span.textContent = piece.char;
+                        div.appendChild(span);
+                    }
+                    
+                    // Highlight selected square
+                    if (selectedSquare && selectedSquare.row === r && selectedSquare.col === c) {
+                        div.classList.add('selected');
+                    }
+
+                    boardElement.appendChild(div);
+                }
+            }
+        }
+
+        function handleSquareClick(r, c) {
+            const clickedSquare = { row: r, col: c };
+            const pieceChar = board[r][c];
+            const piece = pieceChar ? PIECES[pieceChar] : null;
+
+            if (!selectedSquare) {
+                // No piece selected, try to select one of the current player's color
+                if (piece && piece.color === turn) {
+                    selectedSquare = clickedSquare;
+                }
+            } else {
+                // A piece is already selected
+                if (clickedSquare.row === selectedSquare.row && clickedSquare.col === selectedSquare.col) {
+                    // Deselecting the piece
+                    selectedSquare = null;
+                } else if (piece && piece.color === turn) {
+                    // Selecting a new piece of the same color
+                    selectedSquare = clickedSquare;
+                } else {
+                    // Attempting a move
+                    if (isMoveLegal(board, selectedSquare, clickedSquare)) {
+                        
+                        // Check if the move leaves the King safe
+                        if (doesMoveLeaveKingSafe(selectedSquare, clickedSquare)) {
+                            // Move is legal and safe: execute the move
+                            board[r][c] = board[selectedSquare.row][selectedSquare.col];
+                            board[selectedSquare.row][selectedSquare.col] = null;
+                            
+                            // Switch turn
+                            turn = turn === 'white' ? 'black' : 'white';
+                            updateTurnDisplay(); // This re-calculates check status for the new player
+
+                            // Clear selection
+                            selectedSquare = null;
+                        } else {
+                            showMessage("Illegal Move: You cannot move into or remain in Check!");
+                        }
+                    } else {
+                        // Invalid move based on piece rules
+                        showMessage("Invalid move for the selected piece.");
+                    }
+                }
+            }
+            renderBoard();
+        }
+
+        // --- UI FLOW CONTROL ---
+
+        function showMessage(text) {
+            document.getElementById('message-text').textContent = text;
+            document.getElementById('message-continue-btn').textContent = "OK";
+            document.getElementById('message-continue-btn').onclick = hideMessage;
+
+            // If loading the game, use a specific button function
+            // NOTE: The check relies on the specific string being passed to this function.
+            if (text.includes("The full board interface is now loading")) { 
+                document.getElementById('message-text').textContent = "Game started! Click Continue to load the board and begin playing.";
+                document.getElementById('message-continue-btn').textContent = "Continue";
+                document.getElementById('message-continue-btn').onclick = hideMessageAndLoadGame;
+            }
+
+            document.getElementById('message-box').classList.remove('hidden');
+        }
+
+        function hideMessage() {
+            document.getElementById('message-box').classList.add('hidden');
+        }
+
+        function hideMessageAndLoadGame() {
+            hideMessage();
+            showPage('chess-game');
+            // Hide the main card where the selection screens were
+            document.getElementById('main-card').classList.add('hidden'); 
+            
+            // Start the actual game display
+            initializeBoard();
+            renderBoard();
+            updateTurnDisplay();
+        }
+        
+        function showPage(pageId) {
+            const pages = ['start-screen', 'mode-selection', 'game-start', 'chess-game'];
+            
+            pages.forEach(id => {
+                const element = document.getElementById(id);
+                if (element) {
+                    if (id === pageId) {
+                        element.classList.remove('hidden');
+                    } else {
+                        element.classList.add('hidden');
+                    }
+                }
+            });
+        }
+
+        // --- MODIFIED LISTENER: Leads to mode-selection first ---
+        document.getElementById('startGameButton').addEventListener('click', function() {
+            showPage('mode-selection');
+        });
+
+        function selectMode(mode) {
+            const title = document.getElementById('mode-title');
+            if (mode === 'online') {
+                title.textContent = "Online Match Selected!";
+            } else {
+                title.textContent = "Offline Match Selected!";
+            }
+            showPage('game-start');
+        }
+
+        function startActualGame() {
+            // FIX: Passing the correct string to match the conditional check in showMessage() 
+            showMessage("The full board interface is now loading");
+        }
+
+        // --- Board Preview Generation (on start screen) ---
+        function generateBoardPreview() {
+            const boardContainer = document.getElementById('chessboard-preview');
+            if (!boardContainer) return;
+            
+            // Simple 4x4 representation for preview
+            boardContainer.style.cssText = `
+                display: grid;
+                grid-template-columns: repeat(4, 1fr);
+                grid-template-rows: repeat(4, 1fr);
+                width: 160px;
+                height: 160px;
+                margin: 0 auto;
+                border: 3px solid #808080;
+                box-shadow: 0 0 5px rgba(0, 0, 0, 0.5);
+            `;
+            
+            let htmlContent = '';
+            for (let row = 0; row < 4; row++) {
+                for (let col = 0; col < 4; col++) {
+                    const colorClass = (row + col) % 2 === 0 ? 'bg-board-light' : 'bg-board-dark';
+                    htmlContent += `<div class="square ${colorClass}" style="font-size: 1.5rem;"></div>`;
+                }
+            }
+            boardContainer.innerHTML = htmlContent;
+        }
+
+
+        // --- Initialization ---
+        window.onload = function () {
+            // 1. Initialize Firebase (defined in the module script block)
+            if (window.initFirebase) {
+                window.initFirebase();
+            }
+            // 2. Initialize UI
+            generateBoardPreview();
+            showPage('start-screen');
+        };
+    </script>
+
+</body>
+</html>
